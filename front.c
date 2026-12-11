@@ -1,41 +1,24 @@
-/*
- * Tagpy Lexical Analyzer  (COSC 303 - Principles of Programming Languages)
- *
- * Reads a Tagpy source file (extension .tagpy) and writes every token it
- * recognizes to a text file named "Symbol Table.txt" using the format
- *
- *      TOKEN TYPE              LEXEME
- *
- * Keywords, reserved words, noise words and identifiers are recognized by a
- * hand-built DFA (keyword_lookup) - no string comparison or word matching
- * functions are used.  Operators and delimiters use one character of
- * lookahead.  Anything that is not a valid token is reported and written to
- * the table as INVALID; the analyzer keeps going.
- *
- * Build:  gcc front.c -o front
- * Run:    ./front sample.tagpy      (or just ./front to use sample.tagpy)
- */
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <ctype.h>
 
-/* Safe wrapper: tolower on a possibly-high byte */
 #define LOWER(c) tolower((unsigned char)(c))
 
 #define DEFAULT_INPUT "sample.tagpy"
 #define SYMBOL_TABLE_FILE "Symbol Table.txt"
-#define SHOW_LAYOUT_IN_TABLE 1 /* 1 = also list NEWLINE / INDENT / DEDENT */
+#define SHOW_LAYOUT_IN_TABLE 1
 #define LEXEME_MAX 4096
 #define TAB_WIDTH 4
 
 /* Global declarations */
 int charClass;
 char lexeme[LEXEME_MAX];
-int nextChar; /* int so EOF and bytes >= 0x80 are handled safely */
+int nextChar;
 int lexLen;
 int lexTruncated = 0;
 int nextToken;
-int tokLine = 1; /* line on which the current token starts */
+int tokLine = 1;
 int errorCount = 0;
 int tokenCount = 0;
 FILE *in_fp;
@@ -58,7 +41,6 @@ void popBracket(char close);
 void checkUnclosed(void);
 void reportError(int line, const char *msg, const char *text);
 
-/* Bracket matching and line tracking */
 #define MAX_BRACKET_DEPTH 100
 char bracketStack[MAX_BRACKET_DEPTH];
 int bracketLine[MAX_BRACKET_DEPTH];
@@ -736,8 +718,7 @@ int lexString(int quote)
 }
 
 /*****************************************************/
-/* lexNumber - integer or float literal.  Digits followed directly by
-   letters (3x) are one INVALID token. */
+/* lexNumber  */
 int lexNumber(void)
 {
     int tok = INT_LIT;
@@ -772,7 +753,7 @@ int lexNumber(void)
 }
 
 /*****************************************************/
-/* lexNonAscii - a run of bytes >= 0x80 that is not Ñ / ñ is INVALID */
+/* lexNonAscii  */
 int lexNonAscii(void)
 {
     while (nextChar != EOF && nextChar >= 0x80 && charClass == UNKNOWN)
@@ -785,8 +766,7 @@ int lexNonAscii(void)
 }
 
 /*****************************************************/
-/* lex - scan one token.  Besides the real tokens it produces the
-   NEWLINE / INDENT / DEDENT layout tokens (off-side rule). */
+/* lex */
 int lex(void)
 {
     lexLen = 0;
@@ -800,7 +780,6 @@ int lex(void)
 
     for (;;)
     {
-        /* start of a line: measure its indentation (not inside brackets) */
         if (is_at_line_start && bracketTop == 0)
         {
             int space_count = 0;
@@ -814,14 +793,14 @@ int lex(void)
                 getChar();
             }
 
-            if (nextChar == '\n') /* blank line */
+            if (nextChar == '\n')
             {
                 getChar();
                 continue;
             }
             if (nextChar == EOF || nextChar == '#')
             {
-                /* comment-only lines never change the indentation */
+
                 is_at_line_start = 0;
             }
             else
@@ -859,7 +838,6 @@ int lex(void)
             }
         }
 
-        /* blanks and line ends inside a line */
         if (nextChar == ' ' || nextChar == '\t' || nextChar == '\r' ||
             nextChar == '\f' || nextChar == '\v')
         {
@@ -869,8 +847,7 @@ int lex(void)
         if (nextChar == '\n')
         {
             getChar();
-            /* a newline inside ( ) [ ] { } does not end the statement
-               and the next line's indentation is not measured */
+
             if (bracketTop > 0)
                 continue;
             is_at_line_start = 1;
@@ -888,7 +865,6 @@ int lex(void)
 
     if (nextChar == EOF)
     {
-        /* the file ended without a final newline: close the last statement */
         if (line_has_token)
         {
             line_has_token = 0;
@@ -922,9 +898,6 @@ int lex(void)
 }
 
 /*****************************************************/
-/* keyword_lookup - keywords, reserved words, noise words, and
-   identifiers using a DFA state machine (case-insensitive).
-   "ng" is a normal identifier. "ang" and "ay" are noise words. */
 int keyword_lookup()
 {
     int state = 0;

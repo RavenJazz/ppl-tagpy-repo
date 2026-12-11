@@ -1,68 +1,15 @@
-/*
- * Tagpy Syntax Analyzer  (COSC 303 - Principles of Programming Languages)
- *
- * Second phase of the Tagpy translator.  Based on the recursive-descent
- * parser in Sebesta, "Concepts of Programming Languages": every
- * non-terminal of the group's EBNF grammar is one C function, and the
- * parser is driven by lex() and the global nextToken exactly like the
- * book's front.c.
- *
- * INPUT   The Symbol Table written by the lexical analyzer (front.c).
- *         lex() reads ONE ROW of "Symbol Table.txt" per call, so the
- *         parser receives its input one token at a time.
- *         Comments and noise words (ang, ay) are discarded by lex(),
- *         because the grammar says they are "discarded before parsing".
- *
- * OUTPUT  "Parsing Table.txt" - the parsing table of this run: one row per
- *         parsing step (STEP, LINE, NON-TERMINAL, LOOKAHEAD token, LEXEME,
- *         ACTION). ACTION is the rule applied, the alternative selected,
- *         the token matched, an error, or a panic-mode discard. The syntax
- *         errors and a summary are listed at the end of the file.
- *         The screen shows the Enter/Exit trace (or only errors with -q).
- *
- * ALGORITHM      Recursive Descent Parsing (top-down, one token of
- *                lookahead).  Where two rules start with the same token
- *                they were left-factored (see simple_stmt, declaration_stmt,
- *                identifier_stmt, primary_atom, dict_or_set_literal).
- *
- * ERROR RECOVERY Panic mode.  error() prints a message and jumps (longjmp)
- *                back to the closest guarded() call.  synchronize() then
- *                throws tokens away until the end of the bad statement
- *                (NEWLINE / DEDENT), skips an indented block that belonged
- *                to the bad line, and parsing continues with the next
- *                statement, so several errors can be reported in one run.
- *
- * Build:  gcc syntax_analyzer.c -o syntax_analyzer
- * Run:    ./front sample.tagpy            (lexer -> "Symbol Table.txt")
- *         ./syntax_analyzer               (parser -> "Parsing Table.txt")
- *         ./run.sh sample.tagpy           (or run.bat) all of the above
- *         ./syntax_analyzer -q            (quiet: only errors + summary)
- *         ./syntax_analyzer other.txt     (read a different symbol table)
- *
- * PARSING TABLE (which rule is chosen for the lookahead token nextToken)
- *   statement      KW_KUNG KW_BAWAT KW_HABANG KW_ITUKOY KW_SURI -> compound_stmt
- *                  type | IDENTIFIER | RW_SULAT(LN) | KW_IBALIK  -> simple_stmt NEWLINE
- *   simple_stmt    type -> declaration_stmt   IDENTIFIER -> identifier_stmt
- *                  RW_SULAT, RW_SULATLN -> output_stmt   KW_IBALIK -> return_stmt
- *   identifier_stmt  ASSIGN -> assignment_stmt   LPAREN -> call_stmt
- *   declaration_stmt ASSIGN then RW_KUNIN -> input_stmt, otherwise expression
- *   compound_stmt  KW_KUNG -> conditional_stmt   KW_BAWAT, KW_HABANG -> iterative_stmt
- *                  KW_ITUKOY -> function_def     KW_SURI -> match_stmt
- *   (the complete table is in syntax_analyzer_explanation.txt)
- */
 #include <stdio.h>
 #include <stdlib.h>
 #include <setjmp.h>
 
 #define SYMBOL_TABLE_FILE "Symbol Table.txt"
 #define PARSING_TABLE_FILE "Parsing Table.txt"
-#define TYPE_COLUMN_WIDTH 24 /* the TOKEN TYPE column written by front.c */
-#define ROW_MAX 4300         /* front.c lexemes are at most 4096 chars   */
-#define MAX_RULE_DEPTH 512   /* rule names remembered for the table      */
+#define TYPE_COLUMN_WIDTH 24
+#define ROW_MAX 4300
+#define MAX_RULE_DEPTH 512
 #define MAX_LOGGED_ERRORS 200
 #define ERR_LEN 300
 
-/* Token codes - the same numbers and names as front.c */
 #define INT_LIT 10
 #define IDENT 11
 #define NOISE_WORD 13
@@ -123,25 +70,23 @@
 #define BLOCK_COMMENT 74
 #define KW_HABANG 75
 
-/* Global declarations */
-int nextToken;            /* the lookahead token (EOF at the end)         */
-char lexeme[ROW_MAX];     /* its lexeme                                    */
-int tokenNo = 0;          /* how many tokens the parser has received       */
-int codeLine = 1;         /* n-th line that contains code (see lex)        */
+int nextToken;
+char lexeme[ROW_MAX];
+int tokenNo = 0;
+int codeLine = 1;
 int errorCount = 0;
-int trace = 1;            /* 1 = print Enter/Exit lines like Sebesta       */
-int depth = 0;            /* nesting depth, only used to indent the trace  */
-FILE *in_fp;              /* the Symbol Table (input)                      */
-FILE *table_fp;           /* the Parsing Table (output)                    */
-int step = 0;             /* row number in the Parsing Table               */
-int panicking = 0;        /* 1 while synchronize() is discarding tokens    */
-const char *ruleStack[MAX_RULE_DEPTH]; /* rule being parsed at each depth  */
+int trace = 1;
+int depth = 0;
+FILE *in_fp;
+FILE *table_fp;
+int step = 0;
+int panicking = 0;
+const char *ruleStack[MAX_RULE_DEPTH];
 char errLog[MAX_LOGGED_ERRORS][ERR_LEN];
 int loggedErrors = 0;
-jmp_buf *handler = NULL;  /* where error() jumps: the closest guarded()    */
-static char row[ROW_MAX]; /* one row of the Symbol Table                   */
+jmp_buf *handler = NULL;
+static char row[ROW_MAX];
 
-/* The TOKEN TYPE names written by front.c's tokenName(), and their codes */
 typedef struct
 {
     const char *name;
@@ -149,38 +94,7 @@ typedef struct
 } TokenEntry;
 
 static const TokenEntry tokenTable[] = {
-    {"IDENTIFIER", IDENT},        {"NOISE_WORD", NOISE_WORD},
-    {"INT_LITERAL", INT_LIT},     {"FLOAT_LITERAL", FLOAT_LIT},
-    {"STRING_LITERAL", STRING_LIT},
-    {"TRUE_LITERAL", TRUE_LIT},   {"FALSE_LITERAL", FALSE_LIT},
-    {"ADD", ADD_OP},              {"SUBTRACT", SUB_OP},
-    {"MULTIPLY", MULT_OP},        {"DIVIDE", DIV_OP},
-    {"EXPONENT", EXP_OP},         {"MODULO", MOD_OP},
-    {"FLOOR_DIVIDE", FLOOR_DIV_OP}, {"ASSIGN", ASSIGN_OP},
-    {"EQUAL", EQ_OP},             {"NOT_EQUAL", NEQ_OP},
-    {"LESS_THAN", LT_OP},         {"GREATER_THAN", GT_OP},
-    {"LESS_EQUAL", LE_OP},        {"GREATER_EQUAL", GE_OP},
-    {"AND", AT_OP},               {"OR", O_OP},
-    {"NOT", HINDI_OP},
-    {"KW_KUNG", KW_KUNG},         {"KW_KUNDIKUNG", KW_KUNDIKUNG},
-    {"KW_KUNDI", KW_KUNDI},       {"KW_BAWAT", KW_BAWAT},
-    {"KW_SA", KW_SA},             {"KW_ITUKOY", KW_ITUKOY},
-    {"KW_IBALIK", KW_IBALIK},     {"KW_SURI", KW_SURI},
-    {"KW_SAKALI", KW_SAKALI},     {"KW_HABANG", KW_HABANG},
-    {"RW_NUM", TYPE_NUM},         {"RW_TUL", TYPE_TUL},
-    {"RW_BAKA", TYPE_BAKA},       {"RW_KAR", TYPE_KAR},
-    {"RW_PISI", TYPE_PISI},       {"RW_LISTA", TYPE_LISTA},
-    {"RW_SULAT", IO_SULAT},       {"RW_SULATLN", IO_SULATLN},
-    {"RW_KUNIN", IO_KUNIN},
-    {"LPAREN", LEFT_PAREN},       {"RPAREN", RIGHT_PAREN},
-    {"LBRACKET", LEFT_BRACKET},   {"RBRACKET", RIGHT_BRACKET},
-    {"LBRACE", LEFT_BRACE},       {"RBRACE", RIGHT_BRACE},
-    {"COLON", COLON},             {"COMMA", COMMA},
-    {"SEMICOLON", SEMICOLON},     {"DOT", DOT},
-    {"LINE_COMMENT", LINE_COMMENT}, {"BLOCK_COMMENT", BLOCK_COMMENT},
-    {"NEWLINE", TOKEN_NEWLINE},   {"INDENT", TOKEN_INDENT},
-    {"DEDENT", TOKEN_DEDENT},     {"INVALID", TOKEN_ERROR},
-    {NULL, 0}};
+    {"IDENTIFIER", IDENT}, {"NOISE_WORD", NOISE_WORD}, {"INT_LITERAL", INT_LIT}, {"FLOAT_LITERAL", FLOAT_LIT}, {"STRING_LITERAL", STRING_LIT}, {"TRUE_LITERAL", TRUE_LIT}, {"FALSE_LITERAL", FALSE_LIT}, {"ADD", ADD_OP}, {"SUBTRACT", SUB_OP}, {"MULTIPLY", MULT_OP}, {"DIVIDE", DIV_OP}, {"EXPONENT", EXP_OP}, {"MODULO", MOD_OP}, {"FLOOR_DIVIDE", FLOOR_DIV_OP}, {"ASSIGN", ASSIGN_OP}, {"EQUAL", EQ_OP}, {"NOT_EQUAL", NEQ_OP}, {"LESS_THAN", LT_OP}, {"GREATER_THAN", GT_OP}, {"LESS_EQUAL", LE_OP}, {"GREATER_EQUAL", GE_OP}, {"AND", AT_OP}, {"OR", O_OP}, {"NOT", HINDI_OP}, {"KW_KUNG", KW_KUNG}, {"KW_KUNDIKUNG", KW_KUNDIKUNG}, {"KW_KUNDI", KW_KUNDI}, {"KW_BAWAT", KW_BAWAT}, {"KW_SA", KW_SA}, {"KW_ITUKOY", KW_ITUKOY}, {"KW_IBALIK", KW_IBALIK}, {"KW_SURI", KW_SURI}, {"KW_SAKALI", KW_SAKALI}, {"KW_HABANG", KW_HABANG}, {"RW_NUM", TYPE_NUM}, {"RW_TUL", TYPE_TUL}, {"RW_BAKA", TYPE_BAKA}, {"RW_KAR", TYPE_KAR}, {"RW_PISI", TYPE_PISI}, {"RW_LISTA", TYPE_LISTA}, {"RW_SULAT", IO_SULAT}, {"RW_SULATLN", IO_SULATLN}, {"RW_KUNIN", IO_KUNIN}, {"LPAREN", LEFT_PAREN}, {"RPAREN", RIGHT_PAREN}, {"LBRACKET", LEFT_BRACKET}, {"RBRACKET", RIGHT_BRACKET}, {"LBRACE", LEFT_BRACE}, {"RBRACE", RIGHT_BRACE}, {"COLON", COLON}, {"COMMA", COMMA}, {"SEMICOLON", SEMICOLON}, {"DOT", DOT}, {"LINE_COMMENT", LINE_COMMENT}, {"BLOCK_COMMENT", BLOCK_COMMENT}, {"NEWLINE", TOKEN_NEWLINE}, {"INDENT", TOKEN_INDENT}, {"DEDENT", TOKEN_DEDENT}, {"INVALID", TOKEN_ERROR}, {NULL, 0}};
 
 /* Function declarations - one function per rule of the EBNF grammar */
 int lex(void);
@@ -450,14 +364,10 @@ int readRow(void)
 }
 
 /******************************************************/
-/* lex - get the next token FROM THE SYMBOL TABLE, one token per call.
-   Comments and noise words are skipped here ("discarded before parsing").
-   codeLine goes up each time the parser moves past a NEWLINE token, so it
-   counts lines that contain code (blank and comment-only lines are not
-   in the table, so they are not counted). */
+
 int lex(void)
 {
-    /* the current token is being consumed: one "match" row in the table */
+
     if (nextToken != 0 && nextToken != EOF)
         logRow(currentRule(), nextToken, lexeme,
                panicking ? "discard (panic mode)" : "match: token consumed");
@@ -486,9 +396,7 @@ int lex(void)
 }
 
 /******************************************************/
-/* Error messages and error recovery */
 
-/* describe the token that was found instead of the expected one */
 void describeFound(char *buf, size_t n)
 {
     switch (nextToken)
@@ -517,13 +425,11 @@ void describeFound(char *buf, size_t n)
 
 void jumpToRecovery(void)
 {
-    if (handler == NULL) /* cannot happen: program() guards every statement */
+    if (handler == NULL)
         exit(2);
     longjmp(*handler, 1);
 }
 
-/* report - print the message, add an ERROR row to the Parsing Table, and
-   remember the message for the summary at the end of the table */
 void report(const char *msg)
 {
     char action[700];
@@ -556,7 +462,6 @@ void errorMsg(const char *msg)
     jumpToRecovery();
 }
 
-/* expect - the token must be tok: consume it, otherwise it is an error */
 void expect(int tok, const char *what)
 {
     if (nextToken == tok)
@@ -565,8 +470,6 @@ void expect(int tok, const char *what)
         error(what);
 }
 
-/* skipBlock - nextToken is INDENT: throw away everything up to and
-   including the DEDENT that closes it (nested blocks are counted) */
 void skipBlock(void)
 {
     int level = 0;
@@ -583,9 +486,6 @@ void skipBlock(void)
     }
 }
 
-/* synchronize - PANIC MODE.  Discard tokens until the parser is back at
-   the start of a statement.  Synchronizing tokens: NEWLINE (end of the bad
-   line), DEDENT (end of the enclosing block) and EOF. */
 void synchronize(void)
 {
     if (trace)
@@ -610,9 +510,6 @@ void synchronize(void)
     panicking = 0;
 }
 
-/* guarded - run one grammar rule (a statement or a case clause).  If the
-   rule hits a syntax error, error() longjmp()s back here and the parser
-   recovers instead of stopping. */
 void guarded(void (*rule)(void))
 {
     jmp_buf here;
@@ -789,10 +686,7 @@ void type(void)
 
 /* declaration_stmt ::= type IDENTIFIER [ ASSIGN expression ]
    input_stmt       ::= type IDENTIFIER ASSIGN RW_KUNIN LPAREN [ expression ]
-                        RPAREN
-   Both rules start with "type IDENTIFIER ASSIGN", so they are left-factored:
-   after the ASSIGN, the next token RW_KUNIN selects input_stmt, anything
-   else is the expression of a declaration. */
+                        RPAREN */
 void declaration_stmt(void)
 {
     enter("declaration_stmt");
@@ -815,8 +709,6 @@ void declaration_stmt(void)
     leave("declaration_stmt");
 }
 
-/* the rest of input_stmt, from RW_KUNIN on:
-   RW_KUNIN LPAREN [ expression ] RPAREN */
 void input_stmt(void)
 {
     enter("input_stmt");
@@ -830,9 +722,7 @@ void input_stmt(void)
 
 /* assignment_stmt ::= IDENTIFIER ASSIGN expression
    call_stmt       ::= function_call
-   function_call   ::= IDENTIFIER LPAREN [ expression_list ] RPAREN
-   Both start with IDENTIFIER (left-factored): the token after the name
-   decides - ASSIGN means assignment, LPAREN means a function call. */
+   function_call   ::= IDENTIFIER LPAREN [ expression_list ] RPAREN */
 void identifier_stmt(void)
 {
     enter("identifier_stmt");
@@ -1161,7 +1051,7 @@ void relational_expression(void)
 }
 
 /******************************************************/
-/* ===== ARITHMETIC EXPRESSIONS (Sebesta's expr, term, factor) ===== */
+/* ===== ARITHMETIC EXPRESSIONS  ===== */
 
 /* arithmetic_expression ::= term { ( ADD | SUBTRACT ) term }
    Parses strings in the language generated by the rule:
@@ -1185,10 +1075,9 @@ void arithmetic_expression(void)
 void term(void)
 {
     enter("term");
-    /* Parse the first factor */
+
     factor();
-    /* As long as the next token is * / % or //, get the next token and
-       parse the next factor */
+
     while (nextToken == MULT_OP || nextToken == DIV_OP ||
            nextToken == MOD_OP || nextToken == FLOOR_DIV_OP)
     {
@@ -1237,9 +1126,7 @@ void primary_expression(void)
 
 /* primary_atom ::= INT_LITERAL | FLOAT_LITERAL | TRUE_LITERAL |
                     FALSE_LITERAL | STRING_LITERAL | collection_literal |
-                    function_call | IDENTIFIER | LPAREN expression RPAREN
-   function_call and IDENTIFIER both start with IDENTIFIER (left-factored):
-   an LPAREN right after the name makes it a function call. */
+                    function_call | IDENTIFIER | LPAREN expression RPAREN */
 void primary_atom(void)
 {
     enter("primary_atom");
@@ -1266,8 +1153,7 @@ void primary_atom(void)
         break;
     case LEFT_PAREN:
         choose("LPAREN expression RPAREN");
-        /* Sebesta: call lex to pass over the left parenthesis, call the
-           expression parser, and check for the right parenthesis */
+
         lex();
         expression();
         expect(RIGHT_PAREN, "')' to close the parenthesis");
@@ -1280,8 +1166,6 @@ void primary_atom(void)
     leave("primary_atom");
 }
 
-/* the rest of function_call, after the name:
-   LPAREN [ expression_list ] RPAREN */
 void function_call_rest(void)
 {
     enter("function_call");
@@ -1292,7 +1176,6 @@ void function_call_rest(void)
     leave("function_call");
 }
 
-/* expression_list ::= expression { COMMA expression } */
 void expression_list(void)
 {
     enter("expression_list");
@@ -1336,10 +1219,7 @@ void list_literal(void)
 }
 
 /* dict_literal ::= LBRACE [ key_value_pair { COMMA key_value_pair } ] RBRACE
-   set_literal  ::= LBRACE expression_list RBRACE
-   Both start with LBRACE (left-factored): "{}" is an empty dictionary;
-   otherwise the first expression is parsed, and a COLON after it means the
-   braces hold a dictionary, no COLON means a set. */
+   set_literal  ::= LBRACE expression_list RBRACE */
 void dict_or_set_literal(void)
 {
     enter("dict_literal / set_literal");
@@ -1385,8 +1265,6 @@ void key_value_pair(void)
 }
 
 /******************************************************/
-/* openSymbolTable - open the file and skip its two header rows
-   ("TOKEN TYPE   LEXEME" and the dashes) */
 int openSymbolTable(const char *path)
 {
     static const char header[] = "TOKEN TYPE";
@@ -1396,7 +1274,8 @@ int openSymbolTable(const char *path)
     if ((in_fp = fopen(path, "r")) == NULL)
     {
         fprintf(stderr, "ERROR - cannot open %s (run the lexical analyzer "
-                        "first: ./front yourfile.tagpy)\n", path);
+                        "first: ./front yourfile.tagpy)\n",
+                path);
         return 0;
     }
     if (fgets(line, sizeof line, in_fp) == NULL)
@@ -1408,7 +1287,8 @@ int openSymbolTable(const char *path)
         if (line[i] != header[i])
         {
             fprintf(stderr, "ERROR - %s is not a Symbol Table written by "
-                            "front.c\n", path);
+                            "front.c\n",
+                    path);
             return 0;
         }
     if (fgets(line, sizeof line, in_fp) == NULL) /* the "------" row */
@@ -1441,8 +1321,7 @@ void writeSummary(void)
 }
 
 /******************************************************/
-/* main driver (Sebesta: lex() once to prime nextToken, then call the
-   start rule) */
+/* main driver*/
 int main(int argc, char *argv[])
 {
     const char *path = SYMBOL_TABLE_FILE;
