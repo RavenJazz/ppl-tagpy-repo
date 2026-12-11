@@ -1,0 +1,4 @@
+habang a < b:
+    a = a + 1
+    kung a == 5:
+        sulat("lima")

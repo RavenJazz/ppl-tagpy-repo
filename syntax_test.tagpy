@@ -1,4 +1,5 @@
 # Syntax analyzer test - one example of every statement in the grammar
+#identifier
 num a = 10
 num b
 tul name = "Ana"
@@ -21,13 +22,26 @@ a = a + b * 2 - (b // 3) % 4
 a = -a ** 2 ** 2
 ok = (a > 5) at (b < 10) o hindi ok
 price = nums[0] + sum(a, b)
+a = b
 
 # output statements
 sulat("Hello")
 sulatln(a + b)
+sulatln("Hello" + a)
 
 ## a block comment
    that spans two lines ##
+
+#Condition Statement
+kung edad >= 18:
+    sulatln("matanda")
+
+kung edad >= 18:
+    sulatln("matanda")
+kundi:
+    sulatln("binata")
+
+
 kung edad >= 18:
     sulatln("matanda")
 kundikung edad >= 13:
@@ -35,13 +49,16 @@ kundikung edad >= 13:
 kundi:
     sulatln("bata")
 
+#Iterative statements
 bawat n sa nums:
     sulatln(n)
 
-habang a < b:
-    a = a + 1
-    kung a == 5:
-        sulat("lima")
+bawat x sa 10:
+    bawat y sa 11:
+        sulatln("Hello")
+
+#Declaration Statement
+num a = 10
 
 itukoy add(num x, num y):
     ibalik x + y

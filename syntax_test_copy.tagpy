@@ -1,0 +1,89 @@
+# Syntax analyzer test - one example of every statement in the grammar
+#identifier
+num a = 10
+num b
+tul name = "Ana"
+baka ok = totoo
+kar letter = 'x'
+pisi price = 12.5
+lista nums = [1, 2, 3]
+lista empty = []
+lista ages = {"ana": 20, "ben": 21}
+lista unique = {1, 2, 3}
+lista nothing = {}
+num ang bilang ay = 5
+
+# input statements
+num edad = kunin("Edad: ")
+tul pangalan = kunin()
+num edad = kunin "Edad": 
+
+# assignment statements and expressions
+a = a + b * 2 - (b // 3) % 4
+a = -a ** 2 ** 2
+ok = (a > 5) at (b < 10) o hindi ok
+price = nums[0] + sum(a, b)
+a = b
+a = = 5
+
+# output statements
+sulat("Hello")
+sulatln(a + b)
+sulatln("Hello" + a)
+sulat"Hello"
+
+
+## a block comment
+   that spans two lines ##
+
+#Condition Statement
+kung edad >= 18:
+    sulatln("matanda")
+
+kung edad >= 18:
+    sulatln("matanda")
+kundi:
+    sulatln("binata")
+    
+kung edad >= 18:
+    sulatln("matanda")
+kundikung edad >= 13:
+    sulatln("binata")
+kundi:
+    sulatln("bata")
+
+kung edad >= 18
+    sulatln("N")
+
+#Iterative statements
+bawat n sa nums:
+    sulatln(n)
+
+bawat x sa 10:
+    bawat y sa 11:
+        sulatln("Hello")
+
+bawat n nums:
+    sulatln(n)
+
+#Declaration Statement
+num a = 10
+num = 10
+
+##itukoy add(num x, num y):
+    ibalik x + y
+
+itukoy greet():
+    sulatln("hi")
+    ibalik
+
+add(1, 2)
+greet()
+
+suri a:
+    sakali 1:
+        sulatln("isa")
+    sakali "dalawa":
+        sulatln("dalawa")
+    sakali totoo:
+        sulatln("tama")##
